@@ -3,7 +3,10 @@ from __future__ import annotations
 import hashlib, os, threading
 from concurrent.futures import ThreadPoolExecutor
 import roman_datamodels as rdm
+from astroquery import log as _aq_log
 from astroquery.mast import MastMissions
+
+_aq_log.setLevel("WARNING")  # silence the per-thread 'MAST API token accepted' INFO line
 
 _local = threading.local()
 

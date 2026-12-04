@@ -8,6 +8,7 @@ dependencies:
   - scipy
   - astropy
   - matplotlib
+  - tqdm
   - pytorch
   - pip:
       - astroquery

@@ -4,6 +4,7 @@ import numpy as np
 from stcal.alignment.util import compute_scale, wcs_from_sregions
 from concurrent.futures import ThreadPoolExecutor
 from .mast import open_wcs
+from .progress import bar
 
 
 def _meta(uri):
@@ -15,7 +16,7 @@ def scan(uris, workers=16):
     """Footprint pass over the small *_wcs.asdf products, in parallel.
     Returns ({uri: meta}, reference {"wcs", "wcsinfo"} taken from the first URI)."""
     with ThreadPoolExecutor(workers) as ex:
-        res = list(ex.map(_meta, uris))
+        res = list(bar(ex.map(_meta, uris), desc="footprint (*_wcs.asdf)", total=len(uris)))
     meta = {u: r[0] for u, r in zip(uris, res)}
     w, wcsinfo = res[0][1]
     return meta, {"wcs": w, "wcsinfo": wcsinfo}

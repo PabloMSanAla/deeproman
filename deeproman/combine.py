@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 from . import bgmodel
+from .progress import bar
 
 
 def _clipped_mean(stack, wts, nsig=3.0, iters=5):
@@ -45,7 +46,7 @@ def combine(store, uris, bg, mosaic_shape, device, nsig=3.0, budget_gb=2.0):
     # strip height from memory budget (assume ~4 stack-sized float tensors)
     nmax = max(1, max(sum(1 for i in infos.values() if i["y0"] <= r < i["y0"] + i["h"]) for r in range(0, ny, 512)))
     hs = int(max(32, min(2048, budget_gb * 2**30 / (4 * 4 * nmax * nx))))
-    for r0 in range(0, ny, hs):
+    for r0 in bar(range(0, ny, hs), desc="combine (strips)"):
         r1 = min(ny, r0 + hs)
         part = [u for u in uris if infos[u]["y0"] < r1 and infos[u]["y0"] + infos[u]["h"] > r0]
         if not part:
@@ -55,8 +56,8 @@ def combine(store, uris, bg, mosaic_shape, device, nsig=3.0, budget_gb=2.0):
         for j, u in enumerate(part):
             i = infos[u]
             a0, a1 = max(r0, i["y0"]) - i["y0"], min(r1, i["y0"] + i["h"]) - i["y0"]
-            img = torch.from_numpy(np.ascontiguousarray(store.img(u)[a0:a1])).to(device)
-            wht = torch.from_numpy(np.ascontiguousarray(store.wht(u)[a0:a1])).to(device)
+            img = torch.from_numpy(np.array(store.img(u)[a0:a1])).to(device)
+            wht = torch.from_numpy(np.array(store.wht(u)[a0:a1])).to(device)
             spec, coef = bg[u]
             img = img - bgmodel.evaluate(spec, coef, a0, a1, 0, i["w"], i["h"], i["w"], device)
             S[j, a0 + i["y0"] - r0: a1 + i["y0"] - r0, i["x0"]: i["x0"] + i["w"]] = img
