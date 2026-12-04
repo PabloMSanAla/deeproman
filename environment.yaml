@@ -1,0 +1,17 @@
+name: deeproman-dev
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - numpy
+  - scipy
+  - astropy
+  - matplotlib
+  - pytorch
+  - pip:
+      - astroquery
+      - roman_datamodels
+      - romancal
+      - gwcs
+      - noisechisel-torch
