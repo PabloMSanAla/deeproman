@@ -1,14 +1,39 @@
 """Streaming of L2 Roman images from MAST (no files written by us)."""
 from __future__ import annotations
-import hashlib, os, threading
+import hashlib, os, random, threading, time
 from concurrent.futures import ThreadPoolExecutor
 import roman_datamodels as rdm
 from astroquery import log as _aq_log
 from astroquery.mast import MastMissions
+from .progress import write
 
 _aq_log.setLevel("WARNING")  # silence the per-thread 'MAST API token accepted' INFO line
 
 _local = threading.local()
+
+# MAST hands out presigned S3 URLs that are valid for only a few seconds, so under load a request can
+# arrive after expiry (HTTP 403, surfacing as FileNotFoundError). Such failures are transient: fetching
+# a fresh URL and retrying fixes them.
+NET_ERRORS = (OSError, ConnectionError, TimeoutError)  # FileNotFoundError and requests errors are OSErrors
+try:
+    import aiohttp
+    NET_ERRORS += (aiohttp.ClientError,)
+except ImportError:
+    pass
+
+
+def with_retry(fn, name="", tries=6, base=2.0):
+    """Call fn(); on a network error wait (exponential backoff + jitter) and call it again.
+    fn must obtain a fresh URL on every call. Only the error type is logged (URLs carry tokens)."""
+    for k in range(tries):
+        try:
+            return fn()
+        except NET_ERRORS as e:
+            if k == tries - 1:
+                raise
+            wait = base * 2 ** k * (0.5 + random.random())
+            write(f"  retry {k + 1}/{tries - 1} in {wait:.0f}s after {type(e).__name__} ({name.split('/')[-1]})")
+            time.sleep(wait)
 
 
 def read_uris(path):
@@ -41,7 +66,7 @@ def wcs_uri(uri: str) -> str:
 
 def open_wcs(uri: str):
     """Fetch the small *_wcs.asdf product. Returns (gwcs L2 WCS, wcsinfo dict, shape (ny, nx))."""
-    tree = _client().get_product(uri=wcs_uri(uri)).tree["roman"]
+    tree = with_retry(lambda: _client().get_product(uri=wcs_uri(uri)), uri).tree["roman"]
     w = tree["wcs_l2"]
     (xl, xu), (yl, yu) = [(i.lower, i.upper) for i in w.bounding_box.intervals.values()]
     shape = (int(round(yu - yl)), int(round(xu - xl)))
@@ -56,7 +81,8 @@ def open_model(uri: str):
 def prefetch(uris, fn, workers=8, ahead=16):
     """Yield (uri, fn(model)) in order, running up to `ahead` downloads concurrently."""
     def job(u):
-        return u, fn(open_model(u))
+        # open + array loading + projection are retried as a unit: array reads stream lazily and can hit the same error
+        return u, with_retry(lambda: fn(open_model(u)), u)
     with ThreadPoolExecutor(workers) as ex:
         futs = []
         it = iter(uris)

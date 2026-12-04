@@ -10,3 +10,18 @@ try:
     warnings.filterwarnings("ignore", category=AsdfConversionWarning)
 except ImportError:  # asdf not installed: nothing to silence
     pass
+
+import logging
+
+_QUIET = ("WCS has no clear reference pixel", "WCS has no clear rotation matrix")
+
+
+class _DropL3WcsNotes(logging.Filter):
+    """romancal logs these once per projected image while filling L3 metadata that this
+    pipeline never uses (cutouts carry a custom WCS). Drop only these two messages."""
+
+    def filter(self, record):
+        return not record.getMessage().startswith(_QUIET)
+
+
+logging.getLogger("romancal.resample._l3_wcs").addFilter(_DropL3WcsNotes())
