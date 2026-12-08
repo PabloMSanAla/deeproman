@@ -1,11 +1,10 @@
-"""NoiseChisel (torch) source masks: per cutout, and blockwise on the large mosaic."""
+"""NoiseChisel (torch) source masks: per cutout, and on a downsampled copy of the large mosaic."""
 from __future__ import annotations
 import warnings
 import numpy as np
 import torch
 import torch.nn.functional as F
 import noisechisel_torch as nct
-from .progress import bar
 
 # third-party: harmless MPS performance note emitted on every NoiseChisel call
 warnings.filterwarnings("ignore", message=".*boundary tensor is non-contiguous.*")
@@ -50,30 +49,56 @@ def _robust_mask(sub, dilate, nsig=3.0, smooth=5):
     return _dilate(m, dilate).numpy()
 
 
-def detect_blocks(img, device, block=8192, margin=256, dilate=5, **params):
-    """Run NoiseChisel on overlapping blocks of a huge image; keep each block's core."""
+def downsample(img, weight, f, min_valid=0.5, rows=64):
+    """Weighted f x f block mean of a NaN-blanked image. Blocks with fewer than min_valid finite
+    pixels are NaN. The last (partial) row / column of blocks is padded with blanks."""
     ny, nx = img.shape
-    out = np.zeros((ny, nx), bool)
-    stats = []
-    nfallback = 0
-    blocks = [(y, x) for y in range(0, ny, block) for x in range(0, nx, block)]
-    for y, x in bar(blocks, desc="NoiseChisel (mosaic blocks)"):
-        y0, y1 = max(0, y - margin), min(ny, y + block + margin)
-        x0, x1 = max(0, x - margin), min(nx, x + block + margin)
-        sub = img[y0:y1, x0:x1]
-        if not np.isfinite(sub).any():
-            continue
-        try:
-            if np.isfinite(sub).mean() < 0.05:
-                raise ValueError("too little valid data")
-            m, st = detect(sub, device, dilate, **params)
-        except ValueError:  # not enough valid tiles for NoiseChisel's statistics
-            m = _robust_mask(sub, dilate)
-            st = dict(det_frac=float(m.mean()), med_std=float("nan"))
-            nfallback += 1
-        ys, xs = y - y0, x - x0
-        hh, ww = min(block, ny - y), min(block, nx - x)
-        out[y:y + hh, x:x + ww] = m[ys:ys + hh, xs:xs + ww]
-        stats.append(st)
-    return out, dict(det_frac=float(out.mean()), nfallback=nfallback,
-                     med_std=float(np.nanmedian([s["med_std"] for s in stats])))
+    sy, sx = -(-ny // f), -(-nx // f)
+    out = np.full((sy, sx), np.nan, np.float32)
+    for r0 in range(0, sy, rows):
+        r1 = min(sy, r0 + rows)
+        d = np.full(((r1 - r0) * f, sx * f), np.nan, np.float32)
+        w = np.zeros_like(d)
+        part = img[r0 * f:r1 * f]
+        d[: part.shape[0], :nx] = part
+        w[: part.shape[0], :nx] = weight[r0 * f:r1 * f]
+        ok = np.isfinite(d) & (w > 0)
+        d[~ok] = 0
+        w[~ok] = 0
+        blk = lambda a: a.reshape(r1 - r0, f, sx, f).sum(axis=(1, 3), dtype=np.float64)
+        n, sw = blk(ok), blk(w)
+        good = (n >= min_valid * f * f) & (sw > 0)
+        out[r0:r1][good] = (blk(d * w)[good] / sw[good]).astype(np.float32)
+    return out
+
+
+def upsample_mask(small, f, shape, device, dilate=0, strip=2048):
+    """Nearest-neighbour upscale of a binned mask to `shape`, then 3x3 dilation x `dilate` at native
+    resolution (strip by strip, with a margin so strips join seamlessly)."""
+    ny, nx = shape
+    xi = np.arange(nx) // f
+    out = np.zeros(shape, bool)
+    for r0 in range(0, ny, strip):
+        r1 = min(ny, r0 + strip)
+        a0, a1 = max(0, r0 - dilate), min(ny, r1 + dilate)
+        m = small[np.arange(a0, a1) // f][:, xi]
+        if dilate > 0:
+            m = _dilate(torch.from_numpy(m).to(device), dilate).cpu().numpy()
+        out[r0:r1] = m[r0 - a0:r1 - a0]
+    return out
+
+
+def detect_binned(img, weight, device, max_size=4096, dilate=5, **params):
+    """Downsample the mosaic so its longest side is <= max_size, run NoiseChisel once on the whole
+    of it, and return the mask upscaled to native resolution."""
+    f = max(1, -(-max(img.shape) // max_size))
+    small = downsample(img, weight, f)
+    try:
+        m, st = detect(small, device, dilate=0, **params)
+    except ValueError:  # not enough valid tiles for NoiseChisel's statistics
+        m = _robust_mask(small, 0)
+        st = dict(med_std=float("nan"))
+    out = upsample_mask(m, f, img.shape, device, dilate)
+    fin = np.isfinite(small)
+    return out, dict(bin=f, shape_binned=small.shape, det_frac=float(m[fin].mean()) if fin.any() else 0.0,
+                     med_std=st["med_std"])

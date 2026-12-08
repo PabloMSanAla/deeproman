@@ -1,0 +1,47 @@
+# deeproman configuration (default values).
+# Precedence, lowest to highest:  this file  <  --config other.yaml  <  command-line flags.
+# Everything under "science" settings changes the result and is hashed into the cache key;
+# "runtime" and "paths" settings do not.
+
+uri_list: ngc1316_uris_short.txt    # file with one L2 *_cal.asdf URI per line (positional CLI arg overrides)
+limit: null                         # use only the first N URIs (testing)
+
+mosaic:
+  pixel_scale: 0.11                 # arcsec / pixel of the common (all-filter) mosaic grid
+
+projection:                         # romancal / drizzle resampling of each L2 image onto the mosaic grid
+  pixfrac: 0.5                      # drop size as a fraction of the input pixel, (0, 1]. romancal default: 1.0
+  kernel: square                    # square | turbo | point | gaussian | lanczos2 | lanczos3. romancal default: square
+                                    #   (gaussian and lanczos* do NOT conserve flux)
+  good_bits: "~DO_NOT_USE"          # DQ bits treated as good: pixels with any other bit set are dropped.
+                                    #   e.g. "~DO_NOT_USE+SATURATED+JUMP_DET" to also drop saturated / jump pixels
+
+iterations:
+  n: 3                              # number of mask -> background -> combine iterations
+  background: [constant, plane, zernike:3]   # model per iteration (last entry repeats if n is larger):
+                                    #   constant | plane | zernike:N  (all radial orders <= N)
+
+masking:
+  dilate_iters: 5                   # masks are dilated by a 3x3 kernel applied this many times (native pixels)
+  max_size: 4096                    # mosaic is block-averaged until its longest side is <= this, NoiseChisel
+                                    #   runs on that, and the mask is upscaled back to native resolution
+  noisechisel: {}                   # any noisechisel_torch NoiseChiselParams field, e.g.
+                                    #   tilesize: [30, 30]   qthresh: 0.3   detgrowquant: 0.9
+
+skymatch:
+  min_sky_frac: 0.2                 # images with a smaller unmasked fraction are not fitted: their (constant)
+                                    #   sky comes from overlaps with other images, see deeproman/skymatch.py
+  min_overlap_pix: 20000            # smallest overlap [native pixels] used to link two images
+
+combine:
+  nsig: 3.0                         # sigma-clip threshold for the stack
+
+runtime:                            # not part of the cache key
+  device: null                      # null = cuda, else mps, else cpu
+  workers: 8                        # parallel download+project workers
+  keep_work: false                  # keep the memmapped cutouts in paths.workdir after the run
+
+paths:
+  out: cache                        # <out>/<sha256(uri list)>/mosaic_<FILTER>_<config hash>.fits
+  fig: figures
+  workdir: work

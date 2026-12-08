@@ -32,14 +32,14 @@ def cutout_wcs(mosaic_wcs, x0, y0, x1, y1):
     return w
 
 
-def project(model, mosaic_wcs, pscale_arcsec=None, pixfrac=1.0, kernel="square"):
+def project(model, mosaic_wcs, pscale_arcsec=None, pixfrac=1.0, kernel="square", good_bits="~DO_NOT_USE"):
     """Resample one ImageModel. Returns dict(img [MJy/sr], wht, x0, y0) (float32)."""
     fp = np.asarray(model.meta.wcs.footprint())
     x0, y0, x1, y1 = cutout_bbox(fp, mosaic_wcs)
     out_wcs = cutout_wcs(mosaic_wcs, x0, y0, x1, y1)
     rs = ResampleData(
         ModelLibrary([model]), output_wcs={"wcs": out_wcs, "pixel_scale": pscale_arcsec}, pixfrac=pixfrac, kernel=kernel,
-        fillval="NAN", weight_type="ivm", good_bits="~DO_NOT_USE", enable_ctx=False,
+        fillval="NAN", weight_type="ivm", good_bits=good_bits, enable_ctx=False,
         enable_var=False, compute_err=None, compute_exptime=False, blend_meta=False,
         resample_on_skycell=False)
     res = rs.resample_group(range(1))

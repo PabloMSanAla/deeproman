@@ -1,0 +1,38 @@
+# Test run with ~1000 images on the Roman Research Nexus (merged over ../config.yaml).
+#   python pipeline.py <your_uris.txt> --config configs/nexus_1k.yaml
+# Requires MAST_API_TOKEN in the environment.
+
+mosaic:
+  pixel_scale: 0.11
+
+projection:
+  pixfrac: 0.5
+  kernel: square
+  good_bits: "~DO_NOT_USE"
+
+iterations:
+  n: 3
+  background: [constant, plane, zernike:3]
+  # Around a large galaxy, plane / zernike can absorb halo light. Compare with:
+  # background: [constant, constant, constant]
+
+masking:
+  dilate_iters: 5
+  max_size: 4096                    # mosaic is binned to this longest side for NoiseChisel
+
+skymatch:
+  min_sky_frac: 0.2                 # below this unmasked fraction a detector is sky-matched, not fitted
+  min_overlap_pix: 20000
+
+combine:
+  nsig: 3.0
+
+runtime:
+  device: null                      # auto: cuda if available. Check the "device ..." line at start
+  workers: 8                        # more workers can cause more expired-URL (403) retries
+  keep_work: true                   # keeps cutouts (~230 MB per image) so reruns skip streaming
+
+paths:                              # put these on a disk with room: ~250 GB per filter for 1000 images
+  out: cache
+  fig: figures
+  workdir: work

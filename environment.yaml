@@ -9,6 +9,7 @@ dependencies:
   - astropy
   - matplotlib
   - tqdm
+  - pyyaml
   - pytorch
   - pip:
       - astroquery
