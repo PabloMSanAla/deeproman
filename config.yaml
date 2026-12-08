@@ -18,8 +18,9 @@ projection:                         # romancal / drizzle resampling of each L2 i
 
 iterations:
   n: 3                              # number of mask -> background -> combine iterations
-  background: [constant, plane, zernike:3]   # model per iteration (last entry repeats if n is larger):
+  background: [constant, constant, constant] # model per iteration (last entry repeats if n is larger):
                                     #   constant | plane | zernike:N  (all radial orders <= N)
+                                    #   plane / zernike can absorb halo light around large galaxies
 
 masking:
   dilate_iters: 5                   # masks are dilated by a 3x3 kernel applied this many times (native pixels)

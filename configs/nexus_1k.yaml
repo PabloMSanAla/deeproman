@@ -12,9 +12,9 @@ projection:
 
 iterations:
   n: 3
-  background: [constant, plane, zernike:3]
-  # Around a large galaxy, plane / zernike can absorb halo light. Compare with:
-  # background: [constant, constant, constant]
+  background: [constant, constant, constant]
+  # Higher-order models remove more detector gradients but can absorb galaxy halo light:
+  # background: [constant, plane, zernike:3]
 
 masking:
   dilate_iters: 5
@@ -29,7 +29,7 @@ combine:
 
 runtime:
   device: null                      # auto: cuda if available. Check the "device ..." line at start
-  workers: 8                        # more workers can cause more expired-URL (403) retries
+  workers: 28                        # more workers can cause more expired-URL (403) retries
   keep_work: true                   # keeps cutouts (~230 MB per image) so reruns skip streaming
 
 paths:                              # put these on a disk with room: ~250 GB per filter for 1000 images
