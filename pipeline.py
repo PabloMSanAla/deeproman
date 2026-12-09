@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from deeproman.progress import bar, write
-from deeproman import config, mast, footprint, project, store as st, skymatch, nc, combine, viz, fitsio, device as dv
+from deeproman import config, mast, footprint, project, store as st, skymatch, rosalia_bg, nc, combine, viz, fitsio, device as dv
 
 
 def log(*a):
@@ -33,6 +33,7 @@ def parse():
     ap.add_argument("--min-sky-frac", type=float, help="skymatch.min_sky_frac")
     ap.add_argument("--device", help="runtime.device")
     ap.add_argument("--workers", type=int, help="runtime.workers")
+    ap.add_argument("--combine-gb", type=float, help="runtime.combine_gb")
     ap.add_argument("--limit", type=int, help="limit")
     ap.add_argument("--out", help="paths.out")
     ap.add_argument("--fig", help="paths.fig")
@@ -44,7 +45,7 @@ def parse():
         "uri_list": a.uri_list, "limit": a.limit, "iterations.n": a.iters, "iterations.background": a.bg,
         "mosaic.pixel_scale": a.pscale, "projection.pixfrac": a.pixfrac, "projection.kernel": a.kernel,
         "projection.good_bits": a.good_bits, "combine.nsig": a.nsig, "masking.dilate_iters": a.dilate_iters,
-        "masking.max_size": a.mask_size, "skymatch.min_sky_frac": a.min_sky_frac, "runtime.device": a.device, "runtime.workers": a.workers,
+        "masking.max_size": a.mask_size, "skymatch.min_sky_frac": a.min_sky_frac, "runtime.device": a.device, "runtime.workers": a.workers, "runtime.combine_gb": a.combine_gb,
         "runtime.keep_work": a.keep_work, "paths.out": a.out, "paths.fig": a.fig, "paths.workdir": a.workdir})
     return cfg, a.force
 
@@ -54,7 +55,9 @@ def main():
     PR, IT, MK, CB, RT, PA = (cfg["projection"], cfg["iterations"], cfg["masking"],
                               cfg["combine"], cfg["runtime"], cfg["paths"])
     nc_kw = dict(dilate=MK["dilate_iters"], **config.nc_params(cfg))
-    SM = cfg["skymatch"]
+    SM, RS = cfg["skymatch"], cfg["rosalia"]
+    if "rosalia" in IT["background"]:
+        rosalia_bg.check(RS["components"], RS["cache"])  # fail before streaming, not after
 
     uri_list = cfg["uri_list"]
     uris = mast.read_uris(uri_list)[: cfg["limit"]]
@@ -105,19 +108,31 @@ def main():
         for it in range(IT["n"]):
             spec = IT["background"][it]
             t = time.time()
-            # it == 0: per-image NoiseChisel; it > 0: mask of the previous mosaic (computed once, below)
-            log(f"iter {it}: bg={spec}, masks from {'each image' if it == 0 else 'previous mosaic'}")
-            def mask_of(u, it=it):
-                if it == 0:
-                    return nc.detect(store.img(u), device, **nc_kw)[0]
-                i = store.info(u)
-                return mask[i["y0"]:i["y0"] + i["h"], i["x0"]:i["x0"] + i["w"]]
-            bg, sky_info = skymatch.solve(store, fu, mask_of, spec, device, desc=f"iter {it}: masks + {spec} bg",
-                                          **SM)
-            count = {k: sum(v["status"] == k for v in sky_info.values()) for k in ("measured", "matched", "estimated")}
-            log(f"  sky: {count['measured']} measured, {count['matched']} matched from overlaps, "
-                f"{count['estimated']} estimated from neighbours ({time.time()-t:.0f}s)")
-            mosaic, wsum, nuse = combine.combine(store, fu, bg, shape, device, nsig=CB["nsig"])
+            if spec == "rosalia":
+                if it and IT["background"][it - 1] == "rosalia":
+                    log(f"iter {it}: same rosalia model as the previous iteration, nothing to update")
+                    break
+                log(f"iter {it}: bg=rosalia ({' + '.join(RS['components'])}), nothing fitted to the data")
+                bg, sky_info = rosalia_bg.backgrounds(fu, store, wcs, filt, RS, os.path.join(PA["out"], "rosalia"),
+                                                      workers=RT["workers"])
+                parts = "  ".join(f"{c} {np.median([v[c] for v in sky_info.values()]):.4f}" for c in RS["components"])
+                log(f"  sky model, median over images [MJy/sr]: {parts} ({time.time()-t:.0f}s)")
+            else:
+                # it == 0: per-image NoiseChisel; it > 0: mask of the previous mosaic (computed once, below)
+                log(f"iter {it}: bg={spec}, masks from {'each image' if it == 0 else 'previous mosaic'}")
+                def mask_of(u, it=it):
+                    if it == 0:
+                        return nc.detect(store.img(u), device, **nc_kw)[0]
+                    i = store.info(u)
+                    return mask[i["y0"]:i["y0"] + i["h"], i["x0"]:i["x0"] + i["w"]]
+                bg, sky_info = skymatch.solve(store, fu, mask_of, spec, device, desc=f"iter {it}: masks + {spec} bg",
+                                              **SM)
+                count = {k: sum(v["status"] == k for v in sky_info.values())
+                         for k in ("measured", "matched", "estimated")}
+                log(f"  sky: {count['measured']} measured, {count['matched']} matched from overlaps, "
+                    f"{count['estimated']} estimated from neighbours ({time.time()-t:.0f}s)")
+            mosaic, wsum, nuse = combine.combine(store, fu, bg, shape, device, nsig=CB["nsig"], budget_gb=RT["combine_gb"],
+                                                 mem_fraction=RT["mem_fraction"], readers=min(RT["workers"], 16))
             log(f"  combined ({time.time()-t:.0f}s)")
             # NoiseChisel on this mosaic: used for diagnostics now and as the mask of the next iteration
             mask, nst = nc.detect_binned(mosaic, wsum, device, max_size=MK["max_size"], **nc_kw)
@@ -133,7 +148,7 @@ def main():
         viz.depth_curve(stats, f"{figdir}/{filt}_depth.png")
         path = os.path.join(outdir, f"mosaic_{filt}_{cfgh}.fits")
         fitsio.write_mosaic(path, mosaic, wsum, nuse, wcs,
-                            dict(filter=filt, niter=IT["n"], bgspec=",".join(IT["background"]), pixfrac=PR["pixfrac"],
+                            dict(filter=filt, niter=len(stats), bgspec=",".join(IT["background"]), pixfrac=PR["pixfrac"],
                                  kernel=PR["kernel"], goodbits=str(PR["good_bits"]), cfghash=cfgh, urisha=sha[:16]))
         json.dump(dict(config=cfg, stats=stats), open(os.path.join(outdir, f"mosaic_{filt}_{cfgh}.json"), "w"), indent=1)
         log("wrote", path)

@@ -10,6 +10,7 @@ dependencies:
   - matplotlib
   - tqdm
   - pyyaml
+  - psutil
   - pytorch
   - pip:
       - astroquery
@@ -17,3 +18,9 @@ dependencies:
       - romancal
       - gwcs
       - noisechisel-torch
+      # For background: rosalia, install ROSALIA itself from a clone, after creating the environment
+      # (PyPI rosalia-wfi 1.4.0 has a broken zodiacal reader, and a non-editable build drops data files):
+      #   git clone https://github.com/Borlaff/ROSALIA.git external/ROSALIA
+      #   git -C external/ROSALIA checkout 4a76bb7
+      #   pip install -e external/ROSALIA
+      - zodipy              # imported by rosalia

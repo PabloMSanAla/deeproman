@@ -1,6 +1,7 @@
 """Per-image background models fitted on sky pixels (mask-aware), on the GPU.
 
-spec: "constant" | "plane" | "zernike:N" (all radial orders <= N).
+spec: "constant" | "plane" | "zernike:N" (all radial orders <= N) are fitted;
+"rosalia" is a predicted sky (see rosalia_bg.py), evaluated here but never fitted.
 Coordinates are normalised over each cutout so the Zernike unit disk
 circumscribes the cutout.  Only coefficients are stored; the model is
 evaluated on demand for any pixel window.
@@ -26,6 +27,8 @@ def _radial(n, m, rho):
 
 def nterms(spec):
     kind, _, arg = spec.partition(":")
+    if kind == "rosalia" and not arg:
+        return 0  # nothing to fit
     if kind == "constant":
         return 1
     if kind == "plane":
@@ -86,10 +89,27 @@ def fit(img, sky_mask, spec, device, nsamp=3_000_000, clip=(3.0, 4)):
     return coef.numpy()
 
 
+def model(spec, coef, ys, xs, h, w, device):
+    """Background at rows ys, columns xs (torch, cutout pixels) -> torch [len(ys), len(xs)]."""
+    if spec != "rosalia":
+        c = torch.from_numpy(np.asarray(coef, dtype=np.float32)).to(device)
+        return torch.tensordot(c, basis(spec, ys, xs, h, w), dims=1)
+    # coef: detector-frame map + cubic cutout->detector mapping; sample the map bilinearly
+    u = (xs / w)[None, :].expand(ys.numel(), -1)
+    v = (ys / h)[:, None].expand(-1, xs.numel())
+    terms = [(i, j) for i in range(4) for j in range(4 - i)]
+    G = coef["map"].shape[0]
+    grid = []
+    for key in ("px", "py"):
+        det = sum(float(c) * u ** i * v ** j for c, (i, j) in zip(coef[key], terms))
+        grid.append((2 * (det + 0.5) / coef["npix"] - 1).clamp(-1 + 1 / G, 1 - 1 / G))  # hold edge values
+    m = torch.from_numpy(np.asarray(coef["map"], np.float32)).to(device)[None, None]
+    return torch.nn.functional.grid_sample(m, torch.stack(grid, -1)[None], mode="bilinear",
+                                           align_corners=False)[0, 0]
+
+
 def evaluate(spec, coef, y0, y1, x0, x1, h, w, device):
     """Model over cutout rows [y0,y1) and columns [x0,x1) -> torch [y1-y0, x1-x0]."""
     ys = torch.arange(y0, y1, device=device, dtype=torch.float32)
     xs = torch.arange(x0, x1, device=device, dtype=torch.float32)
-    B = basis(spec, ys, xs, h, w)
-    c = torch.from_numpy(np.asarray(coef, dtype=np.float32)).to(device)
-    return torch.tensordot(c, B, dims=1)
+    return model(spec, coef, ys, xs, h, w, device)

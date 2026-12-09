@@ -4,6 +4,7 @@ import copy, hashlib, json, os
 import yaml
 
 from . import bgmodel
+from .rosalia_bg import COMPONENTS
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_PATH = os.path.join(HERE, "config.yaml")
@@ -52,6 +53,14 @@ def validate(cfg):
     it["background"] = [bg[min(i, len(bg) - 1)] for i in range(int(it["n"]))]  # one spec per iteration
     for spec in it["background"]:
         bgmodel.nterms(spec)  # raises on an unknown spec
+    r = cfg["runtime"]
+    if not 0 < float(r["mem_fraction"]) <= 0.9:
+        raise ValueError("runtime.mem_fraction must be in (0, 0.9]")
+    if r["combine_gb"] is not None and float(r["combine_gb"]) <= 0:
+        raise ValueError("runtime.combine_gb must be > 0 or null")
+    comp = cfg["rosalia"]["components"]
+    if not comp or set(comp) - set(COMPONENTS):
+        raise ValueError(f"rosalia.components must be a non-empty subset of {COMPONENTS}, got {comp}")
     return cfg
 
 
@@ -66,9 +75,11 @@ def _digest(obj):
 
 def science_hash(cfg, n_uris):
     """Hash of everything that changes the output (not runtime / paths)."""
-    return _digest(dict(n=n_uris, mosaic=cfg["mosaic"], projection=cfg["projection"], iterations=cfg["iterations"],
-                        masking=cfg["masking"], skymatch=cfg["skymatch"],
-                        combine=cfg["combine"]))
+    d = dict(n=n_uris, mosaic=cfg["mosaic"], projection=cfg["projection"], iterations=cfg["iterations"],
+             masking=cfg["masking"], skymatch=cfg["skymatch"], combine=cfg["combine"])
+    if "rosalia" in cfg["iterations"]["background"]:
+        d["rosalia"] = {k: v for k, v in cfg["rosalia"].items() if k != "cache"}
+    return _digest(d)
 
 
 def projection_hash(cfg, n_uris, shape):

@@ -21,6 +21,7 @@ iterations:
   background: [constant, constant, constant] # model per iteration (last entry repeats if n is larger):
                                     #   constant | plane | zernike:N  (all radial orders <= N)
                                     #   plane / zernike can absorb halo light around large galaxies
+                                    #   rosalia = predicted sky, nothing fitted (see the rosalia section)
 
 masking:
   dilate_iters: 5                   # masks are dilated by a 3x3 kernel applied this many times (native pixels)
@@ -34,6 +35,12 @@ skymatch:
                                     #   sky comes from overlaps with other images, see deeproman/skymatch.py
   min_overlap_pix: 20000            # smallest overlap [native pixels] used to link two images
 
+rosalia:                            # used when a background entry is "rosalia"
+  components: [zodiacal, thermal, straylight]
+  g_mag_max: 15                     # faintest stars in the stray-light calculation
+  radius_deg: 1.0                   # stars treated individually within this radius
+  cache: null                       # ROSALIA data folder; null = $ROSALIACACHE (not part of the cache key)
+
 combine:
   nsig: 3.0                         # sigma-clip threshold for the stack
 
@@ -41,6 +48,9 @@ runtime:                            # not part of the cache key
   device: null                      # null = cuda, else mps, else cpu
   workers: 8                        # parallel download+project workers
   keep_work: false                  # keep the memmapped cutouts in paths.workdir after the run
+  combine_gb: null                  # memory for one combine tile; null = mem_fraction of what is free on the
+                                    #   device (GPU memory with cuda/mps, RAM with cpu)
+  mem_fraction: 0.6                 # share of free memory used when combine_gb is null
 
 paths:
   out: cache                        # <out>/<sha256(uri list)>/mosaic_<FILTER>_<config hash>.fits

@@ -78,7 +78,7 @@ def background(store, bg, uris, path, n=4, f=16):
         h, w = i["h"], i["w"]
         import torch
         ys = torch.arange(0, h, f, dtype=torch.float32); xs = torch.arange(0, w, f, dtype=torch.float32)
-        mod = (torch.tensordot(torch.tensor(coef, dtype=torch.float32), bgmodel.basis(spec, ys, xs, h, w), dims=1)).numpy()
+        mod = bgmodel.model(spec, coef, ys, xs, h, w, "cpu").numpy()
         img = binned(store.img(u), f)
         mod = np.where(np.isfinite(img[: mod.shape[0], : mod.shape[1]]), mod[: img.shape[0], : img.shape[1]], np.nan)
         v = np.nanpercentile(mod, [1, 99])

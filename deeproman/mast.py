@@ -73,6 +73,12 @@ def open_wcs(uri: str):
     return w, dict(tree["meta"]["wcsinfo"]), shape
 
 
+def open_wcs_meta(uri: str):
+    """(gwcs L2 WCS, meta dict) from the small *_wcs.asdf product."""
+    tree = with_retry(lambda: _client().get_product(uri=wcs_uri(uri)), uri).tree["roman"]
+    return tree["wcs_l2"], tree["meta"]
+
+
 def open_model(uri: str):
     """Lazily open an L2 model; arrays are fetched on first access."""
     return rdm.open(_client().get_product(uri=uri))

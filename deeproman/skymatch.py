@@ -30,10 +30,8 @@ def clipped_median(v, nsig=3.0, iters=5):
 
 def _model(bg, info, ys, xs):
     """Background model of one cutout at rows ys, columns xs."""
-    spec, coef = bg
-    B = bgmodel.basis(spec, torch.from_numpy(ys.astype(np.float32)), torch.from_numpy(xs.astype(np.float32)),
-                      info["h"], info["w"])
-    return torch.tensordot(torch.from_numpy(np.asarray(coef, np.float32)), B, dims=1).numpy()
+    return bgmodel.model(*bg, torch.from_numpy(ys.astype(np.float32)), torch.from_numpy(xs.astype(np.float32)),
+                         info["h"], info["w"], "cpu").numpy()
 
 
 def overlap_difference(store, ui, uj, bg_j=None, nsamp=500_000):

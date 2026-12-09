@@ -5,6 +5,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 import noisechisel_torch as nct
+from .progress import write
 
 # third-party: harmless MPS performance note emitted on every NoiseChisel call
 warnings.filterwarnings("ignore", message=".*boundary tensor is non-contiguous.*")
@@ -20,9 +21,16 @@ def _dilate(mask, iters):
 
 def detect(img, device, dilate=5, **params):
     """img: float32 array with NaN blanks -> bool numpy mask of detections, dilated by a
-    3x3 kernel `dilate` times (default 5)."""
+    3x3 kernel `dilate` times (default 5). Falls back to a robust threshold mask when the image has
+    too few usable tiles for NoiseChisel's statistics."""
     t = torch.from_numpy(np.array(img, dtype=np.float32)).to(device)
-    res = nct.NoiseChisel(device=device, **params)(t)
+    try:
+        res = nct.NoiseChisel(device=device, **params)(t)
+    except ValueError as e:
+        write(f"  note: NoiseChisel failed on a {img.shape[1]}x{img.shape[0]} image ({str(e)[:40]}...), "
+              "using a threshold mask")
+        m = _robust_mask(img, dilate)
+        return m, dict(det_frac=float(m.mean()), med_std=float("nan"), det_sn=float("nan"))
     det = _dilate(res.detections, dilate)
     stats = dict(det_frac=float(res.detections.float().mean()), med_std=float(res.med_std), det_sn=float(res.det_sn_threshold))
     out = det.cpu().numpy()
@@ -93,11 +101,7 @@ def detect_binned(img, weight, device, max_size=4096, dilate=5, **params):
     of it, and return the mask upscaled to native resolution."""
     f = max(1, -(-max(img.shape) // max_size))
     small = downsample(img, weight, f)
-    try:
-        m, st = detect(small, device, dilate=0, **params)
-    except ValueError:  # not enough valid tiles for NoiseChisel's statistics
-        m = _robust_mask(small, 0)
-        st = dict(med_std=float("nan"))
+    m, st = detect(small, device, dilate=0, **params)
     out = upsample_mask(m, f, img.shape, device, dilate)
     fin = np.isfinite(small)
     return out, dict(bin=f, shape_binned=small.shape, det_frac=float(m[fin].mean()) if fin.any() else 0.0,
